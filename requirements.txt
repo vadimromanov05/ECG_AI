@@ -1,0 +1,11 @@
+numpy
+matplotlib
+scikit-learn
+kaggle
+pandas
+seaborn
+torch
+torchvision
+Flask
+Pillow
+wfdb
