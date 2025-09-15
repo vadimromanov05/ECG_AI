@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ЭКГ-анализатор на базе ИИ</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>❤️</text></svg>">
+    <title>Анализатор Апноэ по ЭКГ</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>😴</text></svg>">
     <!-- Bootstrap CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
     <!-- Bootstrap Icons -->
@@ -16,7 +16,7 @@
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
         }
         .hero-section {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, #00c6ff 0%, #0072ff 100%);
             color: white;
             padding: 80px 0;
             text-align: center;
@@ -45,16 +45,16 @@
             transform: translateY(-5px);
         }
         .btn-primary {
-            background-color: #667eea;
-            border-color: #667eea;
+            background-color: #0072ff;
+            border-color: #0072ff;
             border-radius: 50px;
             padding: 12px 30px;
             font-weight: 600;
             transition: background-color 0.3s ease;
         }
         .btn-primary:hover {
-            background-color: #5a6fd8;
-            border-color: #5a6fd8;
+            background-color: #005fdb;
+            border-color: #005fdb;
         }
         .result-section {
             margin-top: 30px;
@@ -67,7 +67,7 @@
         }
         .icon-large {
             font-size: 3rem;
-            color: #667eea;
+            color: #0072ff;
             margin-bottom: 20px;
         }
     </style>
@@ -77,9 +77,9 @@
     <!-- Hero Section -->
     <section class="hero-section">
         <div class="container">
-            <i class="bi bi-heart-pulse-fill icon-large"></i>
-            <h1>ЭКГ-анализатор на базе ИИ</h1>
-            <p class="lead">Используя передовые технологии глубокого обучения для быстрой и точной классификации ЭКГ. Загрузите ваше изображение и получите мгновенный анализ.</p>
+            <i class="bi bi-soundwave icon-large"></i>
+            <h1>Анализатор Апноэ по Сигналу ЭКГ</h1>
+            <p class="lead">Используя нейронную сеть, мы анализируем сырой сигнал ЭКГ для выявления признаков апноэ. Загрузите ваш файл и получите мгновенный результат.</p>
         </div>
     </section>
 
@@ -91,16 +91,22 @@
                     <div class="card">
                         <div class="card-body text-center p-5">
                             <i class="bi bi-cloud-upload icon-large"></i>
-                            <h2 class="card-title mb-3">Загрузите ваше изображение ЭКГ</h2>
-                            <p class="card-text text-muted mb-4">Поддерживаемые форматы: JPG, PNG, JPEG. Макс. размер файла: 5МБ.</p>
+                            <h2 class="card-title mb-3">Загрузите файлы сигнала ЭКГ</h2>
+                            <p class="card-text text-muted mb-4">Пожалуйста, загрузите оба файла: <strong>.dat</strong> (сигнал) и <strong>.hea</strong> (заголовок).</p>
                             
                             <form id="upload-form" enctype="multipart/form-data">
-                                <div class="mb-3">
-                                    <label for="file-input" class="form-label visually-hidden">Выберите изображение ЭКГ</label>
-                                    <input type="file" class="form-control form-control-lg" id="file-input" name="file" accept="image/*" required>
+                                <div class="row g-3 align-items-center">
+                                    <div class="col-md-6">
+                                        <label for="dat-file-input" class="form-label"><strong>Файл сигнала (.dat)</strong></label>
+                                        <input type="file" class="form-control form-control-lg" id="dat-file-input" name="dat_file" accept=".dat" required>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="hea-file-input" class="form-label"><strong>Файл заголовка (.hea)</strong></label>
+                                        <input type="file" class="form-control form-control-lg" id="hea-file-input" name="hea_file" accept=".hea" required>
+                                    </div>
                                 </div>
-                                <button type="submit" class="btn btn-primary btn-lg">
-                                    <i class="bi bi-search"></i> Анализировать ЭКГ
+                                <button type="submit" class="btn btn-primary btn-lg mt-4">
+                                    <i class="bi bi-search"></i> Анализировать Сигнал
                                 </button>
                             </form>
 
@@ -121,20 +127,22 @@
         document.getElementById('upload-form').addEventListener('submit', async function(event) {
             event.preventDefault();
 
-            const fileInput = document.getElementById('file-input');
+            const datFileInput = document.getElementById('dat-file-input');
+            const heaFileInput = document.getElementById('hea-file-input');
             const resultSection = document.getElementById('result-section');
             const resultContent = document.getElementById('result-content');
             
-            if (fileInput.files.length === 0) {
-                resultContent.innerHTML = '<div class="alert alert-warning">Пожалуйста, сначала выберите файл!</div>';
+            if (datFileInput.files.length === 0 || heaFileInput.files.length === 0) {
+                resultContent.innerHTML = '<div class="alert alert-warning">Пожалуйста, выберите оба файла (.dat и .hea).</div>';
                 resultSection.style.display = 'block';
                 return;
             }
 
             const formData = new FormData();
-            formData.append('file', fileInput.files[0]);
+            formData.append('dat_file', datFileInput.files[0]);
+            formData.append('hea_file', heaFileInput.files[0]);
             
-            resultContent.innerHTML = '<div class="alert alert-info"><i class="bi bi-hourglass-split"></i> Анализируем вашу ЭКГ...</div>';
+            resultContent.innerHTML = '<div class="alert alert-info"><i class="bi bi-hourglass-split"></i> Анализируем ваш сигнал ЭКГ...</div>';
             resultSection.style.display = 'block';
 
             try {
@@ -146,10 +154,13 @@
                 const data = await response.json();
 
                 if (response.ok) {
+                    let alertClass = data.prediction === 'Апноэ' ? 'alert-warning' : 'alert-success';
+                    let icon = data.prediction === 'Апноэ' ? '<i class="bi bi-exclamation-triangle-fill"></i>' : '<i class="bi bi-check-circle-fill"></i>';
+                    
                     resultContent.innerHTML = `
-                        <div class="alert alert-success">
-                            <i class="bi bi-check-circle-fill"></i>
-                            <strong>Прогноз:</strong> ${data.prediction}
+                        <div class="alert ${alertClass}">
+                            ${icon}
+                            <strong>Результат:</strong> ${data.prediction}
                         </div>
                     `;
                 } else {

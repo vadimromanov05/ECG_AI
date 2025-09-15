@@ -1,27 +1,10 @@
 import torch
-from torchvision import transforms
-from PIL import Image
-import io
+import torch.nn as nn
+import numpy as np
+import wfdb
 import os
-import sys
+import tempfile
 from flask import Flask, request, render_template, jsonify
-
-# --- Add model directory to Python path ---
-# This is to ensure we can import our model_utils
-script_dir = os.path.dirname(os.path.abspath(__file__))
-model_dir = os.path.join(os.path.dirname(script_dir), 'model')
-sys.path.append(model_dir)
-
-from model_utils import create_model, CLASS_NAMES
-
-# --- Translation Dictionary ---
-TRANSLATIONS = {
-    'Abnormal_Heartbeat': 'Аномальный сердечный ритм',
-    'Apnea': 'Апноэ',
-    'History_of_MI': 'Инфаркт миокарда в анамнезе',
-    'Myocardial_Infarction': 'Инфаркт миокарда',
-    'Normal': 'Норма'
-}
 
 # --- App Initialization ---
 app = Flask(__name__)
@@ -30,41 +13,106 @@ app = Flask(__name__)
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app)
 
-# --- Model Loading ---
-MODEL_PATH = os.path.join(model_dir, 'ecg_classifier_model.pth')
+# --- Model Definition ---
+# The model architecture must be defined to load the state_dict
+class Simple1DCNN(nn.Module):
+    """A simple 1D CNN for ECG time-series classification."""
+    def __init__(self, num_classes=2):
+        super(Simple1DCNN, self).__init__()
+        self.conv_block1 = nn.Sequential(
+            nn.Conv1d(in_channels=1, out_channels=32, kernel_size=7, stride=1, padding=3),
+            nn.ReLU(),
+            nn.MaxPool1d(kernel_size=3, stride=2)
+        )
+        self.conv_block2 = nn.Sequential(
+            nn.Conv1d(in_channels=32, out_channels=64, kernel_size=5, stride=1, padding=2),
+            nn.ReLU(),
+            nn.MaxPool1d(kernel_size=3, stride=2)
+        )
+        self.conv_block3 = nn.Sequential(
+            nn.Conv1d(in_channels=64, out_channels=128, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool1d(1) # Global Average Pooling
+        )
+        self.fc_block = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(128, 256),
+            nn.ReLU(),
+            nn.Dropout(0.5),
+            nn.Linear(256, num_classes)
+        )
+
+    def forward(self, x):
+        x = self.conv_block1(x)
+        x = self.conv_block2(x)
+        x = self.conv_block3(x)
+        x = self.fc_block(x)
+        return x
+
+# --- Constants & Model Loading ---
+MODEL_PATH = os.path.join('model', 'apnea_classifier_model.pth')
+CLASS_NAMES = ['Нет апноэ', 'Апноэ'] # 0: No_Apnea, 1: Apnea
+SAMPLES_PER_MINUTE = 6000 # 100Hz * 60 seconds
+
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
-# We create the model architecture and then load the saved weights
-model = create_model()
+model = Simple1DCNN(num_classes=2)
 try:
+    # Load the trained weights
     model.load_state_dict(torch.load(MODEL_PATH, map_location=device))
     model.to(device)
     model.eval() # Set the model to evaluation mode
-    print(f"Model loaded successfully from {MODEL_PATH} on {device}.")
+    print(f"Apnea model loaded successfully from {MODEL_PATH} on {device}.")
 except FileNotFoundError:
     print(f"Error: Model file not found at {MODEL_PATH}")
-    print("Please make sure the trained model exists.")
     model = None
 except Exception as e:
     print(f"An error occurred while loading the model: {e}")
     model = None
 
 
-def transform_image(image_bytes):
+def process_signal_files(dat_file, hea_file):
     """
-    Takes image bytes, applies the necessary transformations, and returns a tensor.
+    Saves .dat and .hea files to a temporary directory, processes them
+    with wfdb, and returns a tensor for the model.
     """
-    normalize = transforms.Normalize(mean=[0.485, 0.456, 0.406],
-                                     std=[0.229, 0.224, 0.225])
+    # Basic validation
+    if not dat_file or not hea_file:
+        raise ValueError("Both .dat and .hea files must be provided.")
     
-    transform = transforms.Compose([
-        transforms.Resize(256),
-        transforms.CenterCrop(224),
-        transforms.ToTensor(),
-        normalize,
-    ])
-    image = Image.open(io.BytesIO(image_bytes)).convert('RGB')
-    return transform(image).unsqueeze(0) # Add batch dimension
+    dat_stem = os.path.splitext(dat_file.filename)[0]
+    hea_stem = os.path.splitext(hea_file.filename)[0]
+    if dat_stem != hea_stem:
+        raise ValueError("The .dat and .hea files must have the same base name.")
+
+    # Create a temporary directory to store both files
+    with tempfile.TemporaryDirectory() as temp_dir:
+        # Securely join path components
+        dat_filename = os.path.basename(dat_file.filename)
+        hea_filename = os.path.basename(hea_file.filename)
+        dat_path = os.path.join(temp_dir, dat_filename)
+        hea_path = os.path.join(temp_dir, hea_filename)
+        
+        dat_file.save(dat_path)
+        hea_file.save(hea_path)
+        
+        # Read the signal data using the path stem
+        record_path_stem = os.path.join(temp_dir, dat_stem)
+        record = wfdb.rdrecord(record_path_stem)
+        signal = record.p_signal[:, 0] # Use the first channel
+        
+        # Take the first minute of the signal
+        segment = signal[:SAMPLES_PER_MINUTE]
+        
+        # If the signal is shorter than 1 minute, pad it with zeros
+        if len(segment) < SAMPLES_PER_MINUTE:
+            padding = np.zeros(SAMPLES_PER_MINUTE - len(segment))
+            segment = np.concatenate([segment, padding])
+
+        # Convert to tensor and add batch and channel dimensions (B, C, L)
+        tensor = torch.from_numpy(segment).float().unsqueeze(0).unsqueeze(0)
+        return tensor
+
 
 # --- Routes ---
 @app.route('/', methods=['GET'])
@@ -74,35 +122,34 @@ def index():
 
 @app.route('/predict', methods=['POST'])
 def predict():
-    """Receives an image, predicts its class, and returns the result."""
+    """Receives a signal file, predicts apnea, and returns the result."""
     if model is None:
-        return jsonify({'error': 'Model is not loaded. Please check server logs.'}), 500
+        return jsonify({'error': 'Модель не загружена. Проверьте логи сервера.'}), 500
 
-    if 'file' not in request.files:
-        return jsonify({'error': 'No file part in the request'}), 400
+    if 'dat_file' not in request.files or 'hea_file' not in request.files:
+        return jsonify({'error': 'Пожалуйста, загрузите оба файла: .dat и .hea'}), 400
     
-    file = request.files['file']
-    if file.filename == '':
-        return jsonify({'error': 'No file selected for uploading'}), 400
+    dat_file = request.files['dat_file']
+    hea_file = request.files['hea_file']
 
-    if file:
-        try:
-            image_bytes = file.read()
-            tensor = transform_image(image_bytes)
-            tensor = tensor.to(device)
+    if dat_file.filename == '' or hea_file.filename == '':
+        return jsonify({'error': 'Пожалуйста, выберите оба файла для загрузки.'}), 400
 
-            with torch.no_grad():
-                outputs = model(tensor)
-                _, predicted_idx = torch.max(outputs, 1)
-                predicted_class_en = CLASS_NAMES[predicted_idx.item()]
-                predicted_class_ru = TRANSLATIONS.get(predicted_class_en, predicted_class_en) # Fallback to English if no translation
-            
-            return jsonify({'prediction': predicted_class_ru})
+    try:
+        tensor = process_signal_files(dat_file, hea_file)
+        tensor = tensor.to(device)
+
+        with torch.no_grad():
+            outputs = model(tensor)
+            _, predicted_idx = torch.max(outputs, 1)
+            predicted_class = CLASS_NAMES[predicted_idx.item()]
         
-        except Exception as e:
-            return jsonify({'error': f'An error occurred during prediction: {str(e)}'}), 500
-
-    return jsonify({'error': 'Unknown error occurred'}), 500
+        return jsonify({'prediction': predicted_class})
+    
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'error': f'Во время прогнозирования произошла ошибка: {str(e)}'}), 500
 
 
 if __name__ == '__main__':
